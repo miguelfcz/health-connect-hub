@@ -2,12 +2,12 @@ import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ArrowLeft, Send, User, Activity } from "lucide-react";
+import { ArrowLeft, Send, User, Activity, Clock, CalendarClock } from "lucide-react";
 import { toast } from "sonner";
-import { format } from "date-fns";
+import { format, isBefore, isAfter, addMinutes, addHours } from "date-fns";
 import { ptBR } from "date-fns/locale";
 
 interface Mensagem {
@@ -43,19 +43,43 @@ export default function Consulta() {
   const [novaMensagem, setNovaMensagem] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [accessAllowed, setAccessAllowed] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!id || !user) return;
 
     fetchAgendamento();
-    fetchMensagens();
-    subscribeToMensagens();
   }, [id, user]);
+
+  useEffect(() => {
+    if (agendamento && accessAllowed) {
+      fetchMensagens();
+      const unsubscribe = subscribeToMensagens();
+      return unsubscribe;
+    }
+  }, [agendamento, accessAllowed]);
 
   useEffect(() => {
     scrollToBottom();
   }, [mensagens]);
+
+  const checkTimeAccess = (dataHora: string, status: string): boolean => {
+    const now = new Date();
+    const consultaDate = new Date(dataHora);
+    
+    // Permitir se status for CONCLUIDO (ainda pode ver histórico)
+    if (status === "CONCLUIDO") {
+      return true;
+    }
+
+    // 10 minutos antes do horário agendado
+    const acessoInicio = addMinutes(consultaDate, -10);
+    // 1 hora depois do horário agendado
+    const acessoFim = addHours(consultaDate, 1);
+
+    return !isBefore(now, acessoInicio) && !isAfter(now, acessoFim);
+  };
 
   const fetchAgendamento = async () => {
     try {
@@ -79,6 +103,10 @@ export default function Consulta() {
       }
 
       setAgendamento(data);
+      
+      // Verificar se está no horário permitido
+      const canAccess = checkTimeAccess(data.data_hora, data.status);
+      setAccessAllowed(canAccess);
     } catch (error: any) {
       toast.error(error.message || "Erro ao carregar consulta");
       navigate("/dashboard");
@@ -182,6 +210,52 @@ export default function Consulta() {
   }
 
   if (!agendamento) return null;
+
+  // Tela de espera se ainda não está no horário
+  if (!accessAllowed) {
+    const consultaDate = new Date(agendamento.data_hora);
+    
+    return (
+      <div className="min-h-screen bg-gradient-soft flex items-center justify-center p-4">
+        <Card className="max-w-md w-full shadow-soft">
+          <CardHeader className="text-center">
+            <div className="mx-auto mb-4 h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center">
+              <CalendarClock className="h-8 w-8 text-primary" />
+            </div>
+            <CardTitle className="text-xl">Aguarde o horário da consulta</CardTitle>
+            <CardDescription className="mt-2">
+              A sala de consulta ainda não está disponível
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="text-center space-y-4">
+            <div className="bg-muted rounded-lg p-4">
+              <p className="text-sm text-muted-foreground mb-1">Sua consulta é às</p>
+              <p className="text-2xl font-bold text-primary">
+                {format(consultaDate, "HH:mm")}
+              </p>
+              <p className="text-sm text-muted-foreground mt-1">
+                {format(consultaDate, "dd 'de' MMMM 'de' yyyy", { locale: ptBR })}
+              </p>
+            </div>
+            
+            <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
+              <Clock className="h-4 w-4" />
+              <span>A sala será aberta 10 minutos antes</span>
+            </div>
+
+            <Button 
+              onClick={() => navigate("/dashboard")} 
+              variant="outline" 
+              className="w-full mt-4"
+            >
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              Voltar ao Dashboard
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
   const outraPessoa = agendamento.paciente.id === user?.id 
     ? agendamento.profissional 
